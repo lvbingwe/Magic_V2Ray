@@ -1,0 +1,80 @@
+name: Build Custom APK (debug-signed)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [custom-build]
+
+permissions:
+  contents: read
+
+jobs:
+  build-custom-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Apply custom source patch
+        run: |
+          git apply --3way custom-source.patch
+          git diff --stat
+          for f in app/src/main/assets/webroot/helper.js app/src/main/assets/webroot/main.js app/src/main/assets/webroot/i18n.js app/src/main/assets/webroot/settingsio.js; do
+            node --check "$f"
+          done
+          node .github/scripts/check-i18n.js
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y unzip curl bash
+
+      - name: Check Android NDK
+        run: |
+          ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+          [ -d "$ndk/toolchains/llvm/prebuilt" ] || { echo "::error::Android NDK not found on runner"; exit 1; }
+          echo "NDK: $ndk"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: core/xray-core/go.mod
+          cache-dependency-path: core/xray-core/go.sum
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.4.1'
+          cache-read-only: true
+
+      - name: Cache BoringSSL
+        uses: actions/cache@v4
+        with:
+          path: native/curl/.deps
+          key: boringssl-${{ hashFiles('build.sh') }}
+
+      - name: Build APKs (debug-signed)
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: magic_v2ray-custom-arm64-v8a
+          path: dist/*-arm64-v8a.apk
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload universal APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: magic_v2ray-custom-universal
+          path: dist/*-universal.apk
+          retention-days: 30
+          if-no-files-found: warn

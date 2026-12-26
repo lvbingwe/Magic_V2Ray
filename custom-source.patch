@@ -1,0 +1,528 @@
+diff --git a/app/src/main/assets/webroot/helper.js b/app/src/main/assets/webroot/helper.js
+index 0817d40..cc5dd73 100644
+--- a/app/src/main/assets/webroot/helper.js
++++ b/app/src/main/assets/webroot/helper.js
+@@ -882,6 +882,71 @@ function _buildCustomRoutingRules(routingRules, nodeTagByRemark, balancerTagById
+         .filter(rule => rule.domain || rule.ip || rule.port || rule.protocol || rule.process || rule.source || rule.sourcePort);
+ }
+ 
++// ===== URL whitelist (Routing tab card) =====
++// advSettings.urlWhitelist = { mode: "off" | "direct" | "proxy", text: string }
++// - off:    no-op, routing behaves exactly as before.
++// - direct: listed domains/IPs go direct, everything else follows the normal rules (bypass whitelist).
++// - proxy:  ONLY listed domains/IPs go through proxy; all other user traffic falls through to direct
++//           (proxy whitelist). Existing custom rules targeting proxy/nodes/groups are suppressed in
++//           this mode so presets like "proxy Google" cannot leak non-listed domains into the tunnel.
++// Xray field rules match domain AND ip together, so domains and IPs are always emitted as
++// two separate rules. Domains/IP lists never touch a shell — they go straight into config.json.
++
++function _parseUrlWhitelist(text) {
++    const domains = [];
++    const ips = [];
++    const seenD = new Set();
++    const seenI = new Set();
++    String(text || '').split(/[\s,;]+/).forEach(raw => {
++        let s = raw.trim();
++        if (!s || s.charAt(0) === '#') return;
++        // Explicit Xray domain matchers pass through untouched.
++        if (/^(geosite|domain|full|regexp):/i.test(s)) {
++            if (!seenD.has(s)) { seenD.add(s); domains.push(s); }
++            return;
++        }
++        // Full URL (scheme://...): strip scheme, credentials, path/query/hash and port.
++        // Bare entries (domains, IPv4/CIDR, IPv6) keep "/" for CIDR and ":" for IPv6 colons.
++        if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) {
++            s = s.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '');
++            s = s.split(/[/?#]/)[0];
++            const at = s.lastIndexOf('@');
++            if (at >= 0) s = s.slice(at + 1);
++        }
++        if (s.charAt(0) === '[') {
++            // IPv6 literal (with optional :port after ']')
++            const end = s.indexOf(']');
++            s = end >= 0 ? s.slice(1, end) : s.slice(1);
++        } else if (s.indexOf(':') >= 0 && s.split(':').length === 2) {
++            // Exactly one colon = host:port (never a bare IPv6 literal).
++            s = s.split(':')[0];
++        }
++        if (s.indexOf('*.') === 0) s = s.slice(2);
++        if (!s) return;
++        // IPv4 / CIDR (or bare IPv6 after bracket stripping) goes to the ip list.
++        if (/^\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?$/.test(s) || (s.indexOf(':') >= 0 && /^[0-9a-fA-F:]+(\/\d{1,3})?$/.test(s))) {
++            if (!seenI.has(s)) { seenI.add(s); ips.push(s); }
++            return;
++        }
++        if (!/^[a-zA-Z0-9_.-]+$/.test(s) || s.indexOf('.') < 0) return;
++        const d = 'domain:' + s.toLowerCase();
++        if (!seenD.has(d)) { seenD.add(d); domains.push(d); }
++    });
++    return { domains, ips };
++}
++
++function _buildUrlWhitelistRules(urlWhitelist) {
++    const mode = urlWhitelist && (urlWhitelist.mode === 'direct' || urlWhitelist.mode === 'proxy')
++        ? urlWhitelist.mode : 'off';
++    if (mode === 'off') return { mode: 'off', rules: [], restrictToWhitelist: false };
++    const { domains, ips } = _parseUrlWhitelist(urlWhitelist.text);
++    const outTag = mode === 'proxy' ? 'proxy' : 'direct';
++    const rules = [];
++    if (domains.length) rules.push({ type: 'field', domain: domains, outboundTag: outTag });
++    if (ips.length) rules.push({ type: 'field', ip: ips, outboundTag: outTag });
++    return { mode, rules, restrictToWhitelist: mode === 'proxy' && rules.length > 0 };
++}
++
+ // Builds the extra outbounds needed by routing rules whose outboundTag is a
+ // saved node's remark. `settings.routeNodeUris` is a { remark: rawUri } map the
+ // UI fills in (helper.js has no access to the saved profiles); only remarks
+@@ -2399,6 +2464,14 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
+     // Policy groups (routing.balancers) used by rules.
+     const policyGroups = _buildPolicyGroupOutbounds(settings);
+ 
++    // URL whitelist (Routing tab). Restricted ("proxy") mode emits whitelist rules first and
++    // filters out custom rules that would send other domains to a proxy/node/group.
++    const urlWl = _buildUrlWhitelistRules(settings.urlWhitelist);
++    let customRules = _buildCustomRoutingRules(settings.routingRules, ruleNodes.tagByRemark, policyGroups.balancerTagById, extOuts.tagByName);
++    if (urlWl.restrictToWhitelist) {
++        customRules = customRules.filter(r => r.outboundTag === 'direct' || r.outboundTag === 'block' || r.outboundTag === 'drop');
++    }
++
+     // Root engine selection: bpf2socks (recognised by flow account) or tproxy (recognised by
+     // sockopt.tproxy === "tproxy"). Both keep tag "tun-in" so routing and DNS rules apply unchanged.
+     const useBpf = !is_nonroot && settings.rootEngine === "bpf2socks";
+@@ -2531,10 +2604,12 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
+                 // rule (or the private-network bypass) can catch port-53 traffic
+                 // before it reaches dns-out. Hijack OFF: it stays further down.
+                 ...(hijackDns ? [clientDnsRule] : []),
++                // URL whitelist rules (above user rules so they always take effect).
++                ...urlWl.rules,
+                 // User-defined routing rules (Routing Settings tab). Evaluated in the
+                 // order the user arranged them, above the private-network bypass so a
+                 // custom rule can override it if the user explicitly wants to.
+-                ..._buildCustomRoutingRules(settings.routingRules, ruleNodes.tagByRemark, policyGroups.balancerTagById, extOuts.tagByName),
++                ...customRules,
+                 {
+                     "type": "field",
+                     "ip": [
+@@ -2598,7 +2673,8 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
+                     "outboundTag": "proxy"
+                 }] : []),
+ 
+-                // Everything else will go through the proxy
++                // Everything else goes through the proxy (or direct when a non-empty proxy
++                // whitelist is active).
+                 {
+                     "type": "field",
+                     "inboundTag": [
+@@ -2607,7 +2683,7 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
+                         ...(exposeSocksOn ? [EXPOSE_SOCKS_TAG] : []),
+                     ],
+                     "network": "tcp,udp",
+-                    "outboundTag": "proxy"
++                    "outboundTag": urlWl.restrictToWhitelist ? "direct" : "proxy"
+                 },
+             ]
+         }
+diff --git a/app/src/main/assets/webroot/i18n.js b/app/src/main/assets/webroot/i18n.js
+index fe83f6a..cca9d2f 100644
+--- a/app/src/main/assets/webroot/i18n.js
++++ b/app/src/main/assets/webroot/i18n.js
+@@ -941,6 +941,26 @@ const i18n = {
+         exclude_count: "{count} excluded",
+         exclude_empty: "No apps to show.",
+         exclude_loading: "Loading apps...",
++        btn_http_sort_all: "Test real delay & sort",
++        btn_sort_latency: "Sort by latency",
++        btn_restore_order: "Undo order",
++        menu_http_sort_cat: "Test real delay & sort by latency",
++        toast_sort_done: "Sorted by real-delay latency",
++        toast_sort_no_results: "No nodes to sort yet",
++        toast_sort_no_snapshot: "No previous sort order to restore",
++        toast_sort_restored: "Previous order restored",
++        toast_sort_all_progress: "Testing real delay of all nodes (through each proxy)...",
++        toast_sort_all_done: "Real delay done: {ok}/{total} nodes reachable, sorted by latency",
++        url_wl_title: "URL whitelist",
++        url_wl_mode: "Whitelist mode",
++        url_wl_mode_desc: "Off keeps your normal routing rules unchanged",
++        url_wl_mode_off: "Off (use routing rules below)",
++        url_wl_mode_direct: "Bypass: listed sites go direct",
++        url_wl_mode_proxy: "Proxy only: only listed sites use proxy",
++        url_wl_hint: "One domain or URL per line. Bare domains include all subdomains; geosite:... is supported. Lines starting with # are ignored. In \"Proxy only\" mode, non-listed traffic (and IP-only connections without a domain) goes direct.",
++        url_wl_save: "Save whitelist",
++        url_wl_empty_toast: "Enter at least one valid domain or IP, or switch mode to Off",
++        url_wl_saved_toast: "URL whitelist saved",
+         routing_title: "Routing settings",
+         routing_empty: "No custom routing rules yet.<br>Tap + to add a domain or IP rule.",
+         lbl_domain_strategy: "Domain strategy",
+@@ -1981,6 +2001,26 @@ const i18n = {
+         exclude_count: "已排除 {count} 个",
+         exclude_empty: "没有可显示的应用。",
+         exclude_loading: "正在加载应用…",
++        btn_http_sort_all: "真连测速并排序",
++        btn_sort_latency: "按延迟排序",
++        btn_restore_order: "恢复原顺序",
++        menu_http_sort_cat: "真连测试并按延迟排序",
++        toast_sort_done: "已按真连接延迟排序",
++        toast_sort_no_results: "暂无可排序的节点",
++        toast_sort_no_snapshot: "没有可恢复的排序前顺序",
++        toast_sort_restored: "已恢复排序前顺序",
++        toast_sort_all_progress: "正在通过各节点真实连接测速（代理请求 204）...",
++        toast_sort_all_done: "真连测速完成：{ok}/{total} 个节点连通，已按延迟排序",
++        url_wl_title: "网址白名单",
++        url_wl_mode: "白名单模式",
++        url_wl_mode_desc: "关闭时完全按下方路由规则走",
++        url_wl_mode_off: "关闭（使用下方路由规则）",
++        url_wl_mode_direct: "直连白名单：名单内网站直连绕过代理",
++        url_wl_mode_proxy: "代理白名单：仅名单内网站走代理，其余直连",
++        url_wl_hint: "每行一个域名或网址。裸域名自动包含所有子域名，也支持 geosite:xxx；# 开头为注释。注意：“仅走代理”模式下，非名单网站以及纯 IP 无域名的连接都会直连。",
++        url_wl_save: "保存白名单",
++        url_wl_empty_toast: "请至少填写一个有效域名或 IP，或将模式改为关闭",
++        url_wl_saved_toast: "网址白名单已保存并应用",
+         routing_title: "路由设置",
+         routing_empty: "暂无自定义路由规则。<br>点击 + 添加域名或 IP 规则。",
+         lbl_domain_strategy: "域名策略",
+@@ -3021,6 +3061,26 @@ const i18n = {
+         exclude_count: "已排除 {count} 個",
+         exclude_empty: "沒有可顯示的應用程式。",
+         exclude_loading: "正在載入應用程式…",
++        btn_http_sort_all: "真連測速並排序",
++        btn_sort_latency: "按延遲排序",
++        btn_restore_order: "恢復原順序",
++        menu_http_sort_cat: "真連測試並按延遲排序",
++        toast_sort_done: "已按真連線延遲排序",
++        toast_sort_no_results: "暫無可排序的節點",
++        toast_sort_no_snapshot: "沒有可恢復的排序前順序",
++        toast_sort_restored: "已恢復排序前順序",
++        toast_sort_all_progress: "正在透過各節點真實連線測速（代理請求 204）...",
++        toast_sort_all_done: "真連測速完成：{ok}/{total} 個節點連通，已按延遲排序",
++        url_wl_title: "網址白名單",
++        url_wl_mode: "白名單模式",
++        url_wl_mode_desc: "關閉時完全依下方路由規則",
++        url_wl_mode_off: "關閉（使用下方路由規則）",
++        url_wl_mode_direct: "直連白名單：名單內網站直連繞過代理",
++        url_wl_mode_proxy: "代理白名單：僅名單內網站走代理，其餘直連",
++        url_wl_hint: "每行一個網域或網址。裸網域自動包含所有子網域，也支援 geosite:xxx；# 開頭為註解。注意：「僅走代理」模式下，非名單網站以及純 IP 無網域的連線都會直連。",
++        url_wl_save: "儲存白名單",
++        url_wl_empty_toast: "請至少填寫一個有效網域或 IP，或將模式改為關閉",
++        url_wl_saved_toast: "網址白名單已儲存並套用",
+         routing_title: "路由設定",
+         routing_empty: "尚無自訂路由規則。<br>點擊 + 新增網域或 IP 規則。",
+         lbl_domain_strategy: "網域策略",
+@@ -4061,6 +4121,26 @@ const i18n = {
+         exclude_count: "Đã loại trừ {count} ứng dụng",
+         exclude_empty: "Không có ứng dụng nào để hiển thị.",
+         exclude_loading: "Đang tải các ứng dụng...",
++        btn_http_sort_all: "Đo độ trễ thật & sắp xếp",
++        btn_sort_latency: "Sắp xếp theo độ trễ",
++        btn_restore_order: "Hoàn tác thứ tự",
++        menu_http_sort_cat: "Đo độ trễ thật & sắp xếp theo độ trễ",
++        toast_sort_done: "Đã sắp xếp theo độ trễ thật",
++        toast_sort_no_results: "Chưa có nút nào để sắp xếp",
++        toast_sort_no_snapshot: "Không có thứ tự trước đó để khôi phục",
++        toast_sort_restored: "Đã khôi phục thứ tự trước đó",
++        toast_sort_all_progress: "Đang đo độ trễ thật của tất cả các nút (qua từng proxy)...",
++        toast_sort_all_done: "Đo xong: {ok}/{total} nút kết nối được, đã sắp xếp theo độ trễ",
++        url_wl_title: "Danh sách trắng URL",
++        url_wl_mode: "Chế độ danh sách trắng",
++        url_wl_mode_desc: "Tắt để giữ nguyên các quy tắc định tuyến bên dưới",
++        url_wl_mode_off: "Tắt (dùng quy tắc định tuyến bên dưới)",
++        url_wl_mode_direct: "Bỏ qua proxy: trang trong danh sách kết nối trực tiếp",
++        url_wl_mode_proxy: "Chỉ proxy: chỉ trang trong danh sách đi qua proxy",
++        url_wl_hint: "Mỗi dòng một tên miền hoặc URL. Tên miền thường bao gồm mọi tên miền con; hỗ trợ geosite:xxx. Dòng bắt đầu bằng # bị bỏ qua. Ở chế độ \"Chỉ proxy\", lưu lượng không nằm trong danh sách (và kết nối thuần IP không có tên miền) sẽ đi trực tiếp.",
++        url_wl_save: "Lưu danh sách trắng",
++        url_wl_empty_toast: "Nhập ít nhất một tên miền hoặc IP hợp lệ, hoặc chuyển chế độ sang Tắt",
++        url_wl_saved_toast: "Đã lưu danh sách trắng URL",
+         routing_title: "Cài đặt định tuyến",
+         routing_empty: "Chưa có quy tắc định tuyến nào.<br>Nhấn + để thêm quy tắc domain hoặc IP.",
+         lbl_domain_strategy: "Chiến lược domain",
+@@ -5063,6 +5143,26 @@ const i18n = {
+         exclude_count: "Исключено {count}",
+         exclude_empty: "Нет приложений для отображения.",
+         exclude_loading: "Загрузка приложений...",
++        btn_http_sort_all: "Реальный пинг и сортировка",
++        btn_sort_latency: "По задержке",
++        btn_restore_order: "Вернуть порядок",
++        menu_http_sort_cat: "Реальный пинг и сортировка по задержке",
++        toast_sort_done: "Отсортировано по реальной задержке",
++        toast_sort_no_results: "Нет узлов для сортировки",
++        toast_sort_no_snapshot: "Нет предыдущего порядка для восстановления",
++        toast_sort_restored: "Предыдущий порядок восстановлен",
++        toast_sort_all_progress: "Измерение реальной задержки всех узлов через прокси...",
++        toast_sort_all_done: "Готово: {ok}/{total} узлов доступно, отсортировано по задержке",
++        url_wl_title: "Белый список URL",
++        url_wl_mode: "Режим белого списка",
++        url_wl_mode_desc: "Выкл. — используются обычные правила маршрутизации ниже",
++        url_wl_mode_off: "Выкл. (правила маршрутизации ниже)",
++        url_wl_mode_direct: "Обход прокси: сайты из списка идут напрямую",
++        url_wl_mode_proxy: "Только прокси: через прокси только сайты из списка",
++        url_wl_hint: "Один домен или URL на строку. Домен включает все поддомены; поддерживается geosite:xxx. Строки с # игнорируются. В режиме «Только прокси» остальной трафик (и соединения по чистому IP без домена) идёт напрямую.",
++        url_wl_save: "Сохранить список",
++        url_wl_empty_toast: "Введите хотя бы один домен или IP либо выключите режим",
++        url_wl_saved_toast: "Белый список URL сохранён",
+         routing_title: "Настройки маршрутизации",
+         routing_empty: "Пользовательских правил маршрутизации пока нет.<br>Нажмите +, чтобы добавить правило домена или IP.",
+         lbl_domain_strategy: "Стратегия домена",
+@@ -6065,6 +6165,26 @@ i18n.fa = Object.assign({}, i18n.en, {
+     exclude_count: "{count} مستثنا",
+     exclude_empty: "برنامه‌ای برای نمایش نیست.",
+     exclude_loading: "در حال بارگذاری برنامه‌ها...",
++    btn_http_sort_all: "تست اتصال واقعی و مرتب‌سازی",
++    btn_sort_latency: "مرتب‌سازی بر اساس تأخیر",
++    btn_restore_order: "بازگردانی ترتیب",
++    menu_http_sort_cat: "تست اتصال واقعی و مرتب‌سازی بر اساس تأخیر",
++    toast_sort_done: "بر اساس تأخیر واقعی مرتب شد",
++    toast_sort_no_results: "نودی برای مرتب‌سازی وجود ندارد",
++    toast_sort_no_snapshot: "ترتیب قبلی برای بازگردانی موجود نیست",
++    toast_sort_restored: "ترتیب قبلی بازگردانده شد",
++    toast_sort_all_progress: "در حال تست اتصال واقعی همه نودها از طریق پراکسی...",
++    toast_sort_all_done: "تست کامل شد: {ok}/{total} نود متصل بود و بر اساس تأخیر مرتب شدند",
++    url_wl_title: "فهرست سفید URL",
++    url_wl_mode: "حالت فهرست سفید",
++    url_wl_mode_desc: "خاموش باشد تا قوانین مسیریابی معمولی اعمال شوند",
++    url_wl_mode_off: "خاموش (استفاده از قوانین پایین)",
++    url_wl_mode_direct: "عبور مستقیم: سایت‌های فهرست بدون پراکسی وصل شوند",
++    url_wl_mode_proxy: "فقط پراکسی: فقط سایت‌های فهرست از پراکسی عبور کنند",
++    url_wl_hint: "هر خط یک دامنه یا URL. دامنه‌های ساده شامل همه زیردامنه‌ها می‌شوند؛ geosite:xxx نیز پشتیبانی می‌شود. خطوط با # نادیده گرفته می‌شوند. در حالت «فقط پراکسی» ترافیک خارج از فهرست (و اتصالات صرفاً IP بدون دامنه) مستقیم می‌رود.",
++    url_wl_save: "ذخیره فهرست سفید",
++    url_wl_empty_toast: "حداقل یک دامنه یا IP معتبر وارد کنید یا حالت را خاموش کنید",
++    url_wl_saved_toast: "فهرست سفید URL ذخیره شد",
+     routing_title: "تنظیمات مسیریابی",
+     routing_empty: "هنوز قانون مسیریابی سفارشی ندارید.<br>برای افزودن قانون دامنه یا IP دکمهٔ + را بزنید.",
+     lbl_domain_strategy: "راهبرد دامنه",
+diff --git a/app/src/main/assets/webroot/index.html b/app/src/main/assets/webroot/index.html
+index b8ae479..2e14f36 100644
+--- a/app/src/main/assets/webroot/index.html
++++ b/app/src/main/assets/webroot/index.html
+@@ -122,6 +122,14 @@
+                 </div>
+             </div>
+ 
++            <section class="dash-card" id="node-latency-bar" style="padding:10px 12px; margin-bottom:12px;">
++                <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
++                    <button type="button" class="btn btn-primary" id="btn-http-sort-all" onclick="runAllRealDelaySort()" data-i18n="btn_http_sort_all">Test real delay &amp; sort</button>
++                    <button type="button" class="btn btn-secondary" onclick="sortByLatencyNow()" data-i18n="btn_sort_latency">Sort by latency</button>
++                    <button type="button" class="btn btn-secondary" onclick="restorePreSortOrder()" data-i18n="btn_restore_order">Undo order</button>
++                </div>
++            </section>
++
+             <section id="pro-config-section" class="pro-config-section dash-card" style="display:none;">
+                 <details class="pro-doc" open>
+                     <summary data-i18n="pro_doc_title">Read this before editing</summary>
+@@ -621,6 +629,24 @@
+                         </div>
+                     </div>
+                 </div>
++                <div class="settings-group-box" id="url-whitelist-box">
++                    <h4 data-i18n="url_wl_title">URL whitelist</h4>
++                    <div class="setting-item-row">
++                        <label for="set-url-whitelist-mode"><span data-i18n="url_wl_mode">Whitelist mode</span><small data-i18n="url_wl_mode_desc">Off keeps your normal rules unchanged</small></label>
++                        <select id="set-url-whitelist-mode">
++                            <option value="off" data-i18n="url_wl_mode_off">Off (use routing rules below)</option>
++                            <option value="direct" data-i18n="url_wl_mode_direct">Bypass: listed sites go direct</option>
++                            <option value="proxy" data-i18n="url_wl_mode_proxy">Proxy only: only listed sites use proxy</option>
++                        </select>
++                    </div>
++                    <textarea id="set-url-whitelist-text" rows="6" spellcheck="false" autocomplete="off"
++                        placeholder="example.com&#10;https://sub.example.org/path&#10;geosite:openai"
++                        style="width:100%; box-sizing:border-box; margin-top:10px; padding:10px 12px; font-family:monospace; font-size:13px; color:var(--md-on-surface); background:var(--md-surface-3); border:1px solid var(--md-outline); border-radius:var(--md-shape-md); resize:vertical;"></textarea>
++                    <p class="routing-strategy-hint" data-i18n="url_wl_hint">One domain or URL per line. Bare domains include all subdomains. # lines are ignored. In "Proxy only" mode, non-listed traffic (and IP-only connections without a domain) goes direct.</p>
++                    <div style="display:flex; justify-content:flex-end; margin-top:10px;">
++                        <button class="btn btn-primary" onclick="saveUrlWhitelist()" data-i18n="url_wl_save">Save whitelist</button>
++                    </div>
++                </div>
+                 <div class="settings-group-box routing-strategy-box">
+                     <div class="setting-item-row">
+                         <label for="set-domain-strategy"><span data-i18n="lbl_domain_strategy">Domain strategy</span><small data-i18n="desc_domain_strategy">How routing handles domain names when a rule matches on IP</small></label>
+diff --git a/app/src/main/assets/webroot/main.js b/app/src/main/assets/webroot/main.js
+index 8ee076e..7d62ef3 100644
+--- a/app/src/main/assets/webroot/main.js
++++ b/app/src/main/assets/webroot/main.js
+@@ -2440,6 +2440,8 @@ function renderProfiles() {
+             (e) => runCategoryTest(e, category, 'tcp')));
+         dropdown.appendChild(_mkButton(t('menu_check_http'), 'btn-ping-category',
+             (e) => runCategoryTest(e, category, 'http')));
++        dropdown.appendChild(_mkButton(t('menu_http_sort_cat'), 'btn-ping-category',
++            (e) => runCategoryHttpSort(e, category)));
+         dropdown.appendChild(_mkButton(t('menu_check_ip'), 'btn-ping-category',
+             (e) => runCategoryTest(e, category, 'ip')));
+         dropdown.appendChild(_mkButton(t('menu_get_flag'), 'btn-ping-category',
+@@ -5464,6 +5466,7 @@ function bindSettingsToFormView() {
+     else if (!Array.isArray(advSettings.routingRules)) advSettings.routingRules = [];
+     renderRoutingRules();
+     syncDomainStrategyForm();
++    syncUrlWhitelistForm();
+ 
+     syncBypassIfaceState();
+     bindProModeToFormView();
+@@ -6550,6 +6553,33 @@ function onDomainStrategyChange(select) {
+     persistRoutingRules();
+ }
+ 
++function syncUrlWhitelistForm() {
++    const sel = document.getElementById('set-url-whitelist-mode');
++    const txt = document.getElementById('set-url-whitelist-text');
++    if (!sel || !txt) return;
++    const wl = (advSettings.urlWhitelist && typeof advSettings.urlWhitelist === 'object') ? advSettings.urlWhitelist : {};
++    sel.value = (wl.mode === 'direct' || wl.mode === 'proxy') ? wl.mode : 'off';
++    txt.value = typeof wl.text === 'string' ? wl.text : '';
++}
++
++function saveUrlWhitelist() {
++    const sel = document.getElementById('set-url-whitelist-mode');
++    const txt = document.getElementById('set-url-whitelist-text');
++    if (!sel || !txt) return;
++    const mode = ['off', 'direct', 'proxy'].includes(sel.value) ? sel.value : 'off';
++    const text = txt.value;
++    if (mode !== 'off') {
++        const parsed = _parseUrlWhitelist(text);
++        if (!parsed.domains.length && !parsed.ips.length) {
++            showToast(t('url_wl_empty_toast'), 'error');
++            return;
++        }
++    }
++    advSettings.urlWhitelist = { mode, text };
++    persistRoutingRules();
++    showToast(t('url_wl_saved_toast'), 'success');
++}
++
+ // Persists advSettings (including routingRules) to disk and, if a proxy is
+ // currently active, regenerates its Xray config and restarts if running.
+ function persistRoutingRules() {
+@@ -7326,6 +7356,125 @@ async function runNodeTest(event, category, nodeId, mode) {
+     await _execNodeProbe(node, category, mode, { fallback: true });
+ }
+ 
++// ===== Real-delay sort (reuses Check HTTP's _pingCategory / observatory real-delay engine) =====
++// _probeResults stores "<ms>ms" on success, "?" / "N/A" on failure, "..." while running and
++// an IP string after Check IP. Only real-delay "<number>ms" entries count as a measured latency;
++// everything else (including group pseudo-nodes) sorts to the bottom, stable order preserved.
++function _measuredLatencyMs(category, nodeId) {
++    const r = _probeResults.get(_pingKey(category, nodeId));
++    if (!r || typeof r.text !== 'string') return Number.POSITIVE_INFINITY;
++    const m = /^(\d+)ms$/.exec(r.text.trim());
++    return m ? parseInt(m[1], 10) : Number.POSITIVE_INFINITY;
++}
++
++let _preSortOrderSnapshot = null;   // { cats: [...], nodes: { cat: [nodeId...] } }
++let _httpSortAllRunning = false;
++
++function _takePreSortSnapshot() {
++    const nodes = {};
++    Object.keys(profiles).forEach(c => {
++        nodes[c] = (profiles[c]?.nodes || []).map(n => n.id);
++    });
++    _preSortOrderSnapshot = { cats: Object.keys(profiles), nodes };
++}
++
++function _sortOneCategoryByLatency(cat) {
++    const catData = profiles[cat];
++    if (!catData || !Array.isArray(catData.nodes) || catData.nodes.length < 2) return false;
++    catData.nodes.sort((a, b) => {
++        const la = _isGroupNode(a) ? Number.POSITIVE_INFINITY : _measuredLatencyMs(cat, a.id);
++        const lb = _isGroupNode(b) ? Number.POSITIVE_INFINITY : _measuredLatencyMs(cat, b.id);
++        return la - lb;
++    });
++    catData.customOrder = true;   // keep the order across subscription updates (same as dropNode)
++    return true;
++}
++
++function restorePreSortOrder() {
++    if (!_preSortOrderSnapshot) {
++        showToast(t('toast_sort_no_snapshot'), 'info');
++        return;
++    }
++    const snap = _preSortOrderSnapshot;
++    const next = {};
++    snap.cats.forEach(c => { if (profiles[c]) next[c] = profiles[c]; });
++    Object.keys(profiles).forEach(c => { if (!next[c]) next[c] = profiles[c]; });
++    Object.keys(next).forEach(c => { delete profiles[c]; });
++    Object.assign(profiles, next);
++    snap.cats.forEach(c => {
++        const ids = snap.nodes[c];
++        const cat = profiles[c];
++        if (!ids || !cat || !Array.isArray(cat.nodes)) return;
++        const byId = new Map(cat.nodes.map(n => [n.id, n]));
++        const ordered = [];
++        ids.forEach(id => { if (byId.has(id)) { ordered.push(byId.get(id)); byId.delete(id); } });
++        byId.forEach(n => ordered.push(n));   // nodes added since the snapshot stay at the end
++        cat.nodes = ordered;
++    });
++    _preSortOrderSnapshot = null;
++    saveProfiles();
++    renderProfiles();
++    showToast(t('toast_sort_restored'), 'success');
++}
++
++function sortByLatencyNow() {
++    _takePreSortSnapshot();
++    let any = false;
++    Object.keys(profiles).forEach(c => { if (_sortOneCategoryByLatency(c)) any = true; });
++    saveProfiles();
++    renderProfiles();
++    showToast(any ? t('toast_sort_done') : t('toast_sort_no_results'), any ? 'success' : 'info');
++}
++
++async function runCategoryHttpSort(event, category) {
++    closeAllMenus();
++    if (!profiles[category]) return;
++    const guard = 'http\u0000' + category;
++    if (_runningCategoryTests.has(guard)) return;
++    showToast(`${t(_TEST_TOAST_KEY.http)}${category}...`, 'info');
++    const log = await _pingCategory(category, 'http');
++    _takePreSortSnapshot();
++    _sortOneCategoryByLatency(category);
++    saveProfiles();
++    renderProfiles();
++    showToast(t('toast_sort_done'), 'success');
++    if (log) showTestLog(`${t('menu_http_sort_cat')} - ${category}`, log);
++}
++
++async function runAllRealDelaySort() {
++    if (_httpSortAllRunning) return;
++    const cats = Object.keys(profiles).filter(c => (profiles[c]?.nodes || []).some(n => !_isGroupNode(n)));
++    if (!cats.length) {
++        showToast(t('toast_sort_no_results'), 'info');
++        return;
++    }
++    _httpSortAllRunning = true;
++    const btn = document.getElementById('btn-http-sort-all');
++    if (btn) btn.disabled = true;
++    showToast(t('toast_sort_all_progress'), 'info');
++    let okCount = 0;
++    let total = 0;
++    try {
++        // Two categories at a time; _acquireTestSlot still caps total concurrent Xray probes.
++        for (let i = 0; i < cats.length; i += 2) {
++            await Promise.all(cats.slice(i, i + 2).map(async cat => {
++                const nodes = (profiles[cat]?.nodes || []).filter(n => !_isGroupNode(n));
++                total += nodes.length;
++                await _pingCategory(cat, 'http');
++                nodes.forEach(n => { if (Number.isFinite(_measuredLatencyMs(cat, n.id))) okCount++; });
++            }));
++        }
++        _takePreSortSnapshot();
++        cats.forEach(c => _sortOneCategoryByLatency(c));
++        saveProfiles();
++        renderProfiles();
++        showToast(t('toast_sort_all_done', { ok: okCount, total }), 'success');
++    } finally {
++        _httpSortAllRunning = false;
++        if (btn) btn.disabled = false;
++    }
++}
++
+ // ---------------------------------------------------------------------------
+ // Country flags. The exit country of a node comes from Cloudflare's trace
+ // (https://cloudflare.com/cdn-cgi/trace, field "loc") fetched THROUGH the node with the HTTP bridge, the
+diff --git a/app/src/main/assets/webroot/settingsio.js b/app/src/main/assets/webroot/settingsio.js
+index 6529bbe..07220d8 100644
+--- a/app/src/main/assets/webroot/settingsio.js
++++ b/app/src/main/assets/webroot/settingsio.js
+@@ -28,7 +28,7 @@
+     // Which scope does an advSettings key belong to?
+     function classify(k) {
+         if (k === 'lang') return 'appearance';
+-        if (k === 'routingRules' || k === 'policyGroups') return 'routing';
++        if (k === 'routingRules' || k === 'policyGroups' || k === 'urlWhitelist') return 'routing';
+         if (k === 'customHosts') return 'hosts';
+         if (k === 'excludeApps' || k === 'excludeAutoApply') return 'exclude';
+         if (/^(networkMode|allowTether|rootEngine|shizuku.*|bypass.*|upstreamIface|lanProxyCidrs|enableIPv6.*)$/.test(k)) return 'network';
