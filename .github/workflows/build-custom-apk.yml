@@ -1,15 +1,12 @@
 name: Build Custom APK (custom-key)
 
-# Builds against a pinned upstream alpha commit + custom-source.patch,
-# signed with the persistent custom keystore so updates can overwrite cleanly.
-
 on:
   workflow_dispatch:
   push:
     branches: [custom-build]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-custom-apk:
@@ -85,6 +82,16 @@ jobs:
         run: |
           chmod +x build.sh
           ./build.sh
+
+      - name: Publish APKs to persistent GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p release-out
+          cp dist/*-arm64-v8a.apk release-out/
+          cp dist/*-universal.apk release-out/
+          gh release delete custom-latest --yes --cleanup-tag -R "${{ github.repository }}" 2>/dev/null || true
+          gh release create custom-latest --title "Magic V2Ray Custom (v8.1.1 + Whitelist & Speed Sort)" --notes "URL whitelist (direct/proxy modes) + real-delay test & latency sort. Signed with persistent custom key." --prerelease -R "${{ github.repository }}" release-out/*.apk
 
       - name: Upload arm64-v8a APK
         uses: actions/upload-artifact@v4
