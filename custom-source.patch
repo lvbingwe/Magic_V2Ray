@@ -1,8 +1,8 @@
 diff --git a/app/src/main/assets/webroot/helper.js b/app/src/main/assets/webroot/helper.js
-index 0817d40..cc5dd73 100644
+index ba90ed7..4293b6a 100644
 --- a/app/src/main/assets/webroot/helper.js
 +++ b/app/src/main/assets/webroot/helper.js
-@@ -882,6 +882,71 @@ function _buildCustomRoutingRules(routingRules, nodeTagByRemark, balancerTagById
+@@ -890,6 +890,71 @@ function _buildCustomRoutingRules(routingRules, nodeTagByRemark, balancerTagById
          .filter(rule => rule.domain || rule.ip || rule.port || rule.protocol || rule.process || rule.source || rule.sourcePort);
  }
  
@@ -74,7 +74,7 @@ index 0817d40..cc5dd73 100644
  // Builds the extra outbounds needed by routing rules whose outboundTag is a
  // saved node's remark. `settings.routeNodeUris` is a { remark: rawUri } map the
  // UI fills in (helper.js has no access to the saved profiles); only remarks
-@@ -2399,6 +2464,14 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
+@@ -2410,6 +2475,14 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
      // Policy groups (routing.balancers) used by rules.
      const policyGroups = _buildPolicyGroupOutbounds(settings);
  
@@ -89,7 +89,7 @@ index 0817d40..cc5dd73 100644
      // Root engine selection: bpf2socks (recognised by flow account) or tproxy (recognised by
      // sockopt.tproxy === "tproxy"). Both keep tag "tun-in" so routing and DNS rules apply unchanged.
      const useBpf = !is_nonroot && settings.rootEngine === "bpf2socks";
-@@ -2531,10 +2604,12 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
+@@ -2542,10 +2615,12 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                  // rule (or the private-network bypass) can catch port-53 traffic
                  // before it reaches dns-out. Hijack OFF: it stays further down.
                  ...(hijackDns ? [clientDnsRule] : []),
@@ -103,7 +103,7 @@ index 0817d40..cc5dd73 100644
                  {
                      "type": "field",
                      "ip": [
-@@ -2598,7 +2673,8 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
+@@ -2609,7 +2684,8 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                      "outboundTag": "proxy"
                  }] : []),
  
@@ -113,7 +113,7 @@ index 0817d40..cc5dd73 100644
                  {
                      "type": "field",
                      "inboundTag": [
-@@ -2607,7 +2683,7 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
+@@ -2618,7 +2694,7 @@ function convert_uri_to_xray_json(uri, optional_settings, is_nonroot = false) {
                          ...(exposeSocksOn ? [EXPOSE_SOCKS_TAG] : []),
                      ],
                      "network": "tcp,udp",
@@ -123,10 +123,10 @@ index 0817d40..cc5dd73 100644
              ]
          }
 diff --git a/app/src/main/assets/webroot/i18n.js b/app/src/main/assets/webroot/i18n.js
-index fe83f6a..cca9d2f 100644
+index ea4a407..eb1743d 100644
 --- a/app/src/main/assets/webroot/i18n.js
 +++ b/app/src/main/assets/webroot/i18n.js
-@@ -941,6 +941,26 @@ const i18n = {
+@@ -945,6 +945,26 @@ const i18n = {
          exclude_count: "{count} excluded",
          exclude_empty: "No apps to show.",
          exclude_loading: "Loading apps...",
@@ -153,7 +153,7 @@ index fe83f6a..cca9d2f 100644
          routing_title: "Routing settings",
          routing_empty: "No custom routing rules yet.<br>Tap + to add a domain or IP rule.",
          lbl_domain_strategy: "Domain strategy",
-@@ -1981,6 +2001,26 @@ const i18n = {
+@@ -1989,6 +2009,26 @@ const i18n = {
          exclude_count: "已排除 {count} 个",
          exclude_empty: "没有可显示的应用。",
          exclude_loading: "正在加载应用…",
@@ -180,7 +180,7 @@ index fe83f6a..cca9d2f 100644
          routing_title: "路由设置",
          routing_empty: "暂无自定义路由规则。<br>点击 + 添加域名或 IP 规则。",
          lbl_domain_strategy: "域名策略",
-@@ -3021,6 +3061,26 @@ const i18n = {
+@@ -3033,6 +3073,26 @@ const i18n = {
          exclude_count: "已排除 {count} 個",
          exclude_empty: "沒有可顯示的應用程式。",
          exclude_loading: "正在載入應用程式…",
@@ -207,7 +207,7 @@ index fe83f6a..cca9d2f 100644
          routing_title: "路由設定",
          routing_empty: "尚無自訂路由規則。<br>點擊 + 新增網域或 IP 規則。",
          lbl_domain_strategy: "網域策略",
-@@ -4061,6 +4121,26 @@ const i18n = {
+@@ -4077,6 +4137,26 @@ const i18n = {
          exclude_count: "Đã loại trừ {count} ứng dụng",
          exclude_empty: "Không có ứng dụng nào để hiển thị.",
          exclude_loading: "Đang tải các ứng dụng...",
@@ -234,7 +234,7 @@ index fe83f6a..cca9d2f 100644
          routing_title: "Cài đặt định tuyến",
          routing_empty: "Chưa có quy tắc định tuyến nào.<br>Nhấn + để thêm quy tắc domain hoặc IP.",
          lbl_domain_strategy: "Chiến lược domain",
-@@ -5063,6 +5143,26 @@ const i18n = {
+@@ -5083,6 +5163,26 @@ const i18n = {
          exclude_count: "Исключено {count}",
          exclude_empty: "Нет приложений для отображения.",
          exclude_loading: "Загрузка приложений...",
@@ -261,7 +261,7 @@ index fe83f6a..cca9d2f 100644
          routing_title: "Настройки маршрутизации",
          routing_empty: "Пользовательских правил маршрутизации пока нет.<br>Нажмите +, чтобы добавить правило домена или IP.",
          lbl_domain_strategy: "Стратегия домена",
-@@ -6065,6 +6165,26 @@ i18n.fa = Object.assign({}, i18n.en, {
+@@ -6089,6 +6189,26 @@ i18n.fa = Object.assign({}, i18n.en, {
      exclude_count: "{count} مستثنا",
      exclude_empty: "برنامه‌ای برای نمایش نیست.",
      exclude_loading: "در حال بارگذاری برنامه‌ها...",
@@ -289,7 +289,7 @@ index fe83f6a..cca9d2f 100644
      routing_empty: "هنوز قانون مسیریابی سفارشی ندارید.<br>برای افزودن قانون دامنه یا IP دکمهٔ + را بزنید.",
      lbl_domain_strategy: "راهبرد دامنه",
 diff --git a/app/src/main/assets/webroot/index.html b/app/src/main/assets/webroot/index.html
-index b8ae479..2e14f36 100644
+index a79e0a0..4cb67ae 100644
 --- a/app/src/main/assets/webroot/index.html
 +++ b/app/src/main/assets/webroot/index.html
 @@ -122,6 +122,14 @@
@@ -333,7 +333,7 @@ index b8ae479..2e14f36 100644
                      <div class="setting-item-row">
                          <label for="set-domain-strategy"><span data-i18n="lbl_domain_strategy">Domain strategy</span><small data-i18n="desc_domain_strategy">How routing handles domain names when a rule matches on IP</small></label>
 diff --git a/app/src/main/assets/webroot/main.js b/app/src/main/assets/webroot/main.js
-index 8ee076e..7d62ef3 100644
+index 03d04eb..ecdcbe5 100644
 --- a/app/src/main/assets/webroot/main.js
 +++ b/app/src/main/assets/webroot/main.js
 @@ -2440,6 +2440,8 @@ function renderProfiles() {
@@ -473,7 +473,7 @@ index 8ee076e..7d62ef3 100644
 +    saveProfiles();
 +    renderProfiles();
 +    showToast(t('toast_sort_done'), 'success');
-+    if (log) showTestLog(`${t('menu_http_sort_cat')} - ${category}`, log);
++    if (log && window.MVTheme?.get().testLog) showTestLog(`${t('menu_http_sort_cat')} - ${category}`, log);
 +}
 +
 +async function runAllRealDelaySort() {

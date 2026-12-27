@@ -1,4 +1,7 @@
-name: Build Custom APK (debug-signed)
+name: Build Custom APK (custom-key)
+
+# Builds against a pinned upstream alpha commit + custom-source.patch,
+# signed with the persistent custom keystore so updates can overwrite cleanly.
 
 on:
   workflow_dispatch:
@@ -15,13 +18,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
           fetch-depth: 0
 
-      - name: Apply custom source patch
+      - name: Checkout pinned upstream base & apply custom patch
+        env:
+          UPSTREAM_REPO: https://github.com/vincentng295/Magic_V2Ray.git
+          UPSTREAM_BASE: 4607ccf2da7f7fd8be71f62c0286a716fc7b79f4
         run: |
-          git apply --3way custom-source.patch
-          git diff --stat
+          cp custom-source.patch "$RUNNER_TEMP/custom-source.patch"
+          cp custom-signing.keystore.b64 "$RUNNER_TEMP/custom-signing.keystore.b64"
+          git init .
+          git remote remove origin 2>/dev/null || true
+          git remote add upstream "$UPSTREAM_REPO"
+          git fetch --depth=1 upstream "$UPSTREAM_BASE"
+          git checkout -B custom-work FETCH_HEAD
+          git submodule update --init --recursive
+          git apply --stat "$RUNNER_TEMP/custom-source.patch"
+          git apply "$RUNNER_TEMP/custom-source.patch"
           for f in app/src/main/assets/webroot/helper.js app/src/main/assets/webroot/main.js app/src/main/assets/webroot/i18n.js app/src/main/assets/webroot/settingsio.js; do
             node --check "$f"
           done
@@ -58,7 +71,17 @@ jobs:
           path: native/curl/.deps
           key: boringssl-${{ hashFiles('build.sh') }}
 
-      - name: Build APKs (debug-signed)
+      - name: Configure persistent custom signing key
+        run: |
+          base64 -d "$RUNNER_TEMP/custom-signing.keystore.b64" > "$RUNNER_TEMP/mv-custom.jks"
+          {
+            echo "MV_KEYSTORE=$RUNNER_TEMP/mv-custom.jks"
+            echo "MV_KEYSTORE_PASSWORD=mv2rcustom2026"
+            echo "MV_KEY_ALIAS=mvcustom"
+            echo "MV_KEY_PASSWORD=mv2rcustom2026"
+          } >> "$GITHUB_ENV"
+
+      - name: Build APKs (custom-signed)
         run: |
           chmod +x build.sh
           ./build.sh
