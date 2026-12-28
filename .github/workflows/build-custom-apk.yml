@@ -20,7 +20,7 @@ jobs:
       - name: Checkout pinned upstream base & apply custom patch
         env:
           UPSTREAM_REPO: https://github.com/vincentng295/Magic_V2Ray.git
-          UPSTREAM_BASE: 4607ccf2da7f7fd8be71f62c0286a716fc7b79f4
+          UPSTREAM_BASE: 539029c3104e2c798f045d95b4286981e50c9ffe
         run: |
           cp custom-source.patch "$RUNNER_TEMP/custom-source.patch"
           cp custom-signing.keystore.b64 "$RUNNER_TEMP/custom-signing.keystore.b64"
@@ -91,7 +91,7 @@ jobs:
           cp dist/*-arm64-v8a.apk release-out/
           cp dist/*-universal.apk release-out/
           gh release delete custom-latest --yes --cleanup-tag -R "${{ github.repository }}" 2>/dev/null || true
-          gh release create custom-latest --title "Magic V2Ray Custom (v8.1.1 + Whitelist & Speed Sort)" --notes "URL whitelist (direct/proxy modes) + real-delay test & latency sort. Signed with persistent custom key." --prerelease -R "${{ github.repository }}" release-out/*.apk
+          gh release create custom-latest --title "Magic V2Ray Custom (Whitelist & Speed Sort)" --notes "URL whitelist (direct/proxy modes) + real-delay test & latency sort. Signed with persistent custom key." --prerelease -R "${{ github.repository }}" release-out/*.apk
 
       - name: Upload arm64-v8a APK
         uses: actions/upload-artifact@v4
