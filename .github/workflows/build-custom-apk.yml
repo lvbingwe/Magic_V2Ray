@@ -20,7 +20,7 @@ jobs:
       - name: Checkout pinned upstream base & apply custom patch
         env:
           UPSTREAM_REPO: https://github.com/vincentng295/Magic_V2Ray.git
-          UPSTREAM_BASE: 539029c3104e2c798f045d95b4286981e50c9ffe
+          UPSTREAM_BASE: b6b46174e90d8adba9a0a6b47dda3830fe5ce4ee
         run: |
           cp custom-source.patch "$RUNNER_TEMP/custom-source.patch"
           cp custom-signing.keystore.b64 "$RUNNER_TEMP/custom-signing.keystore.b64"
